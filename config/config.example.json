@@ -1,0 +1,49 @@
+{
+  "sendHourLocal": 8,
+  "sendMinuteLocal": 0,
+  "timeZone": "America/New_York",
+  "sms": {
+    "provider": "console",
+    "twilioAccountSid": "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "twilioAuthToken": "your_auth_token",
+    "twilioFromNumber": "\u002B15551234567",
+    "emailGateway": {
+      "smtpHost": "smtp.gmail.com",
+      "smtpPort": 587,
+      "useSsl": true,
+      "username": "you@gmail.com",
+      "password": "app-password-here",
+      "fromAddress": "you@gmail.com",
+      "gateways": {
+        "12165551234": "12165551234@vtext.com"
+      }
+    }
+  },
+  "users": [
+    {
+      "name": "Me",
+      "phone": "\u002B12165551234",
+      "enabled": true,
+      "teams": [
+        {
+          "sport": "basketball",
+          "league": "nba",
+          "teamId": "5",
+          "displayName": "Cleveland Cavaliers"
+        },
+        {
+          "sport": "baseball",
+          "league": "mlb",
+          "teamId": "5",
+          "displayName": "Cleveland Guardians"
+        },
+        {
+          "sport": "football",
+          "league": "nfl",
+          "teamId": "5",
+          "displayName": "Cleveland Browns"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=TeamTicker daily sports report
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/millhouse/team-ticker
+ExecStart=/usr/bin/dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config /home/millhouse/team-ticker/config/config.json run-once
+User=millhouse
+# Optional: set Twilio secrets here or via an EnvironmentFile
+# Environment=TEAMTICKER_TWILIO_SID=...
+# Environment=TEAMTICKER_TWILIO_TOKEN=...
+# Environment=TEAMTICKER_TWILIO_FROM=...

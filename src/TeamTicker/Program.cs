@@ -1,0 +1,250 @@
+using TeamTicker.Configuration;
+using TeamTicker.Models;
+using TeamTicker.Services;
+
+namespace TeamTicker;
+
+internal static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        // Simple arg parsing (no external deps)
+        var opts = Args.Parse(args);
+
+        if (opts.ShowHelp)
+        {
+            PrintHelp();
+            return 0;
+        }
+
+        var configPath = opts.ConfigPath ?? Path.Combine(AppContext.BaseDirectory, "config", "config.json");
+        // Also look relative to CWD
+        if (!File.Exists(configPath))
+        {
+            var cwdPath = Path.Combine(Directory.GetCurrentDirectory(), "config", "config.json");
+            if (File.Exists(cwdPath)) configPath = cwdPath;
+        }
+
+        if (opts.Command == "init")
+        {
+            var target = opts.ConfigPath ?? Path.Combine(Directory.GetCurrentDirectory(), "config", "config.json");
+            ConfigStore.WriteSample(target);
+            Console.WriteLine($"Sample config written to: {target}");
+            Console.WriteLine("Edit it with your phone number, teams, and SMS provider, then run:");
+            Console.WriteLine("  dotnet run -- --config config/config.json");
+            return 0;
+        }
+
+        if (!File.Exists(configPath))
+        {
+            Console.Error.WriteLine($"Config not found: {configPath}");
+            Console.Error.WriteLine("Run with `init` to create a sample config:");
+            Console.Error.WriteLine("  dotnet run -- init");
+            return 1;
+        }
+
+        var config = ConfigStore.Load(configPath);
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("TeamTicker/1.0 (+https://github.com/millhouse/team-ticker)");
+        http.Timeout = TimeSpan.FromSeconds(20);
+
+        var espn = new EspnClient(http);
+        var reporter = new ReportBuilder(espn);
+        var renderer = new Rendering.TextCardRenderer();
+        var sms = SmsSenderFactory.Create(config.Sms);
+
+        async Task RunOnceAsync()
+        {
+            var now = DateTimeOffset.Now;
+            Console.WriteLine($"[{now:yyyy-MM-dd HH:mm:ss}] Building reports...");
+            foreach (var user in config.Users.Where(u => u.Enabled))
+            {
+                if (user.Teams.Count == 0)
+                {
+                    Console.WriteLine($"  Skipping {user.Name}: no teams configured.");
+                    continue;
+                }
+
+                var reports = new List<TeamReport>();
+                foreach (var team in user.Teams)
+                {
+                    try
+                    {
+                        var report = await reporter.BuildAsync(team, now);
+                        reports.Add(report);
+                        Console.WriteLine($"  ✓ {report.TeamName} ({report.Record})");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"  ! Failed to fetch {team.League}/{team.TeamId}: {ex.Message}");
+                        reports.Add(new TeamReport
+                        {
+                            TeamName = team.DisplayName ?? $"{team.League.ToUpperInvariant()} {team.TeamId}",
+                            League = team.League,
+                            Sport = team.Sport,
+                            Record = "?",
+                            PlayoffNotes = { $"Could not fetch data: {ex.Message}" }
+                        });
+                    }
+                }
+
+                var message = renderer.Render(user.Name, reports, now);
+                Console.WriteLine();
+                Console.WriteLine("----- MESSAGE PREVIEW -----");
+                Console.WriteLine(message);
+                Console.WriteLine("----- END PREVIEW -----");
+                Console.WriteLine($"Message length: {message.Length} chars");
+
+                // Also write HTML report
+                var reportsDir = Path.Combine(Directory.GetCurrentDirectory(), "reports");
+                Directory.CreateDirectory(reportsDir);
+                var htmlPath = Path.Combine(reportsDir, $"report-{Slug(user.Name)}-{now:yyyyMMdd-HHmmss}.html");
+                var html = Rendering.HtmlReportRenderer.Render(user.Name, reports, now);
+                await File.WriteAllTextAsync(htmlPath, html);
+                Console.WriteLine($"HTML report: {htmlPath}");
+
+                if (opts.DryRun || config.Sms.Provider.Equals("console", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine($"[dry-run] Would send to {user.Name} ({MaskPhone(user.Phone)}) via {config.Sms.Provider}");
+                }
+                else
+                {
+                    try
+                    {
+                        await sms.SendAsync(user.Phone, message);
+                        Console.WriteLine($"Sent to {user.Name} ({MaskPhone(user.Phone)})");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"Failed to send to {user.Name}: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        if (opts.Command == "run-once" || opts.Once)
+        {
+            await RunOnceAsync();
+            return 0;
+        }
+
+        if (opts.Command == "send" || opts.SendNow)
+        {
+            await RunOnceAsync();
+            return 0;
+        }
+
+        if (opts.Command == "daemon")
+        {
+            Console.WriteLine("TeamTicker daemon started.");
+            Console.WriteLine($"Schedule: daily at {config.SendHourLocal:D2}:{config.SendMinuteLocal:D2} ({config.TimeZone})");
+            Console.WriteLine("Press Ctrl+C to stop.");
+            var scheduler = new DailyScheduler(config);
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+            await scheduler.RunAsync(RunOnceAsync, cts.Token);
+            return 0;
+        }
+
+        // Default: run once
+        await RunOnceAsync();
+        return 0;
+    }
+
+    private static void PrintHelp()
+    {
+        Console.WriteLine(@"TeamTicker - daily pro sports SMS reports
+
+Usage:
+  team-ticker [command] [options]
+
+Commands:
+  init                 Write a sample config to ./config/config.json
+  run-once             Build and send (or print) reports once (default)
+  send                 Same as run-once
+  daemon               Run forever and send daily at the configured time
+
+Options:
+  --config <path>      Path to config.json (default: ./config/config.json)
+  --dry-run            Don't send SMS, just print the report
+  --once               Run once and exit (same as run-once)
+  --help, -h           Show this help
+
+Examples:
+  dotnet run -- init
+  dotnet run -- --config config/config.json --dry-run
+  dotnet run -- --config config/config.json run-once
+  dotnet run -- --config config/config.json daemon
+
+Environment overrides (optional):
+  TEAMTICKER_TWILIO_SID        Twilio Account SID
+  TEAMTICKER_TWILIO_TOKEN      Twilio Auth Token
+  TEAMTICKER_TWILIO_FROM       Twilio From number (+1...)
+");
+    }
+
+    private static string MaskPhone(string phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return "(none)";
+        var digits = new string(phone.Where(char.IsDigit).ToArray());
+        if (digits.Length <= 4) return "****";
+        return new string('*', digits.Length - 4) + digits[^4..];
+    }
+
+    private static string Slug(string name)
+    {
+        var chars = name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray();
+        var s = new string(chars).Trim('-');
+        while (s.Contains("--")) s = s.Replace("--", "-");
+        return string.IsNullOrEmpty(s) ? "user" : s;
+    }
+}
+
+internal sealed class Args
+{
+    public string? Command { get; set; }
+    public string? ConfigPath { get; set; }
+    public bool DryRun { get; set; }
+    public bool Once { get; set; }
+    public bool SendNow { get; set; }
+    public bool ShowHelp { get; set; }
+
+    public static Args Parse(string[] args)
+    {
+        var a = new Args();
+        for (int i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            switch (arg)
+            {
+                case "--help":
+                case "-h":
+                    a.ShowHelp = true;
+                    break;
+                case "--dry-run":
+                    a.DryRun = true;
+                    break;
+                case "--once":
+                    a.Once = true;
+                    break;
+                case "--config":
+                    if (i + 1 < args.Length) a.ConfigPath = args[++i];
+                    break;
+                case "init":
+                case "run-once":
+                case "send":
+                case "daemon":
+                    a.Command = arg;
+                    if (arg == "run-once") a.Once = true;
+                    if (arg == "send") a.SendNow = true;
+                    break;
+                default:
+                    // allow positional config path for convenience
+                    if (arg.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && a.ConfigPath == null)
+                        a.ConfigPath = arg;
+                    break;
+            }
+        }
+        return a;
+    }
+}

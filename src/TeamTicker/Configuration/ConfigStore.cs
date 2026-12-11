@@ -1,0 +1,120 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TeamTicker.Models;
+
+namespace TeamTicker.Configuration;
+
+public static class ConfigStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
+    public static AppConfig Load(string path)
+    {
+        var json = File.ReadAllText(path);
+        var config = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions)
+                     ?? throw new InvalidOperationException("Config file was empty or invalid.");
+
+        ApplyEnvOverrides(config);
+        Validate(config);
+        return config;
+    }
+
+    public static void WriteSample(string path)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        var sample = new AppConfig
+        {
+            SendHourLocal = 8,
+            SendMinuteLocal = 0,
+            TimeZone = "America/New_York",
+            Sms = new SmsConfig
+            {
+                Provider = "console", // change to "twilio" or "email-gateway"
+                TwilioAccountSid = "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                TwilioAuthToken = "your_auth_token",
+                TwilioFromNumber = "+15551234567",
+                EmailGateway = new EmailGatewayConfig
+                {
+                    SmtpHost = "smtp.gmail.com",
+                    SmtpPort = 587,
+                    UseSsl = true,
+                    Username = "you@gmail.com",
+                    Password = "app-password-here",
+                    FromAddress = "you@gmail.com",
+                    Gateways = new Dictionary<string, string>
+                    {
+                        // Map the recipient's phone number (digits only) to their carrier SMS/MMS gateway.
+                        // Common gateways:
+                        //   Verizon:  <number>@vtext.com
+                        //   AT&T:     <number>@txt.att.net
+                        //   T-Mobile: <number>@tmomail.net
+                        //   Google Fi:<number>@msg.fi.google.com
+                        ["12165551234"] = "12165551234@vtext.com"
+                    }
+                }
+            },
+            Users = new List<UserConfig>
+            {
+                new()
+                {
+                    Name = "Me",
+                    Phone = "+12165551234",
+                    Enabled = true,
+                    Teams = new List<TeamConfig>
+                    {
+                        new() { Sport = "basketball", League = "nba", TeamId = "5", DisplayName = "Cleveland Cavaliers" },
+                        new() { Sport = "baseball",   League = "mlb", TeamId = "5", DisplayName = "Cleveland Guardians" },
+                        new() { Sport = "football",   League = "nfl", TeamId = "5", DisplayName = "Cleveland Browns" }
+                    }
+                }
+            }
+        };
+
+        var json = JsonSerializer.Serialize(sample, JsonOptions);
+        File.WriteAllText(path, json);
+    }
+
+    private static void ApplyEnvOverrides(AppConfig config)
+    {
+        config.Sms.TwilioAccountSid = Environment.GetEnvironmentVariable("TEAMTICKER_TWILIO_SID") ?? config.Sms.TwilioAccountSid;
+        config.Sms.TwilioAuthToken  = Environment.GetEnvironmentVariable("TEAMTICKER_TWILIO_TOKEN") ?? config.Sms.TwilioAuthToken;
+        config.Sms.TwilioFromNumber = Environment.GetEnvironmentVariable("TEAMTICKER_TWILIO_FROM") ?? config.Sms.TwilioFromNumber;
+    }
+
+    private static void Validate(AppConfig config)
+    {
+        if (config.Users == null) config.Users = new List<UserConfig>();
+        foreach (var u in config.Users)
+        {
+            u.Teams ??= new List<TeamConfig>();
+            foreach (var t in u.Teams)
+            {
+                if (string.IsNullOrWhiteSpace(t.League))
+                    throw new InvalidOperationException($"User '{u.Name}' has a team with missing league.");
+                if (string.IsNullOrWhiteSpace(t.TeamId))
+                    throw new InvalidOperationException($"User '{u.Name}' has a team with missing teamId.");
+                // Infer sport from league if missing
+                if (string.IsNullOrWhiteSpace(t.Sport))
+                {
+                    t.Sport = t.League.ToLowerInvariant() switch
+                    {
+                        "nba" or "wnba" => "basketball",
+                        "nfl" => "football",
+                        "mlb" => "baseball",
+                        "nhl" => "hockey",
+                        _ => t.League.ToLowerInvariant()
+                    };
+                }
+            }
+        }
+    }
+}

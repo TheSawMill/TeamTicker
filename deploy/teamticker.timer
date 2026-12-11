@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TeamTicker every morning
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+Persistent=true
+Timezone=America/New_York
+
+[Install]
+WantedBy=timers.target
