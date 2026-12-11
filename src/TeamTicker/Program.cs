@@ -53,7 +53,7 @@ internal static class Program
         var renderer = new Rendering.TextCardRenderer();
         var sms = SmsSenderFactory.Create(config.Sms);
 
-        async Task RunOnceAsync()
+        async Task RunOnceAsync(bool forceSend)
         {
             var now = DateTimeOffset.Now;
             Console.WriteLine($"[{now:yyyy-MM-dd HH:mm:ss}] Building reports...");
@@ -88,7 +88,28 @@ internal static class Program
                     }
                 }
 
-                var message = renderer.Render(user.Name, reports, now);
+                // Filter out teams that are clearly out of season (e.g. MLB in winter) unless forced.
+                var activeReports = reports.Where(r => !r.IsClearlyOutOfSeason(now)).ToList();
+                var offseason = reports.Where(r => r.IsClearlyOutOfSeason(now)).Select(r => r.TeamName).ToList();
+                if (offseason.Count > 0)
+                    Console.WriteLine($"  Skipping offseason team(s) for {user.Name}: {string.Join(", ", offseason)}");
+
+                if (activeReports.Count == 0)
+                {
+                    Console.WriteLine($"  No in-season teams to report for {user.Name}. Skipping send.");
+                    continue;
+                }
+
+                // Only send around game days (yesterday/today or today/tomorrow) unless forced.
+                var hasGameActivity = activeReports.Any(r => r.HasGameActivityAround(now, daysBack: 1, daysAhead: 1));
+                if (!forceSend && !hasGameActivity)
+                {
+                    Console.WriteLine($"  No recent/upcoming games for {user.Name}'s in-season teams (outside game window). Skipping send.");
+                    Console.WriteLine("  Tip: use --force to send anyway.");
+                    continue;
+                }
+
+                var message = renderer.Render(user.Name, activeReports, now);
                 Console.WriteLine();
                 Console.WriteLine("----- MESSAGE PREVIEW -----");
                 Console.WriteLine(message);
@@ -99,7 +120,7 @@ internal static class Program
                 var reportsDir = Path.Combine(Directory.GetCurrentDirectory(), "reports");
                 Directory.CreateDirectory(reportsDir);
                 var htmlPath = Path.Combine(reportsDir, $"report-{Slug(user.Name)}-{now:yyyyMMdd-HHmmss}.html");
-                var html = Rendering.HtmlReportRenderer.Render(user.Name, reports, now);
+                var html = Rendering.HtmlReportRenderer.Render(user.Name, activeReports, now);
                 await File.WriteAllTextAsync(htmlPath, html);
                 Console.WriteLine($"HTML report: {htmlPath}");
 
@@ -124,13 +145,13 @@ internal static class Program
 
         if (opts.Command == "run-once" || opts.Once)
         {
-            await RunOnceAsync();
+            await RunOnceAsync(forceSend: opts.Force);
             return 0;
         }
 
         if (opts.Command == "send" || opts.SendNow)
         {
-            await RunOnceAsync();
+            await RunOnceAsync(forceSend: opts.Force);
             return 0;
         }
 
@@ -138,22 +159,23 @@ internal static class Program
         {
             Console.WriteLine("TeamTicker daemon started.");
             Console.WriteLine($"Schedule: daily at {config.SendHourLocal:D2}:{config.SendMinuteLocal:D2} ({config.TimeZone})");
+            Console.WriteLine("Mode: sends only on game days (before/after games) and skips offseason teams.");
             Console.WriteLine("Press Ctrl+C to stop.");
             var scheduler = new DailyScheduler(config);
             using var cts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-            await scheduler.RunAsync(RunOnceAsync, cts.Token);
+            await scheduler.RunAsync(() => RunOnceAsync(forceSend: false), cts.Token);
             return 0;
         }
 
-        // Default: run once
-        await RunOnceAsync();
+        // Default: run once (respect game window unless --force)
+        await RunOnceAsync(forceSend: opts.Force);
         return 0;
     }
 
     private static void PrintHelp()
     {
-        Console.WriteLine(@"TeamTicker - daily pro sports SMS reports
+        Console.WriteLine(@"TeamTicker - pro sports SMS reports
 
 Usage:
   team-ticker [command] [options]
@@ -162,17 +184,23 @@ Commands:
   init                 Write a sample config to ./config/config.json
   run-once             Build and send (or print) reports once (default)
   send                 Same as run-once
-  daemon               Run forever and send daily at the configured time
+  daemon               Run forever and check daily at the configured time
 
 Options:
   --config <path>      Path to config.json (default: ./config/config.json)
   --dry-run            Don't send SMS, just print the report
   --once               Run once and exit (same as run-once)
+  --force              Send even if no team is in the game-day window
   --help, -h           Show this help
+
+Behavior:
+  - Teams that are clearly out of season are skipped automatically.
+  - Reports are sent only around game days (yesterday/today game or today/tomorrow game).
+  - Use --force to override the game-day window.
 
 Examples:
   dotnet run -- init
-  dotnet run -- --config config/config.json --dry-run
+  dotnet run -- --config config/config.json --dry-run --force
   dotnet run -- --config config/config.json run-once
   dotnet run -- --config config/config.json daemon
 
@@ -207,6 +235,7 @@ internal sealed class Args
     public bool DryRun { get; set; }
     public bool Once { get; set; }
     public bool SendNow { get; set; }
+    public bool Force { get; set; }
     public bool ShowHelp { get; set; }
 
     public static Args Parse(string[] args)
@@ -226,6 +255,9 @@ internal sealed class Args
                     break;
                 case "--once":
                     a.Once = true;
+                    break;
+                case "--force":
+                    a.Force = true;
                     break;
                 case "--config":
                     if (i + 1 < args.Length) a.ConfigPath = args[++i];

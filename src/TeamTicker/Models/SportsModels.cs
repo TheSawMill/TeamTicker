@@ -29,6 +29,61 @@ public sealed class TeamReport
 
     // Internal: conference standings snapshot (populated by EspnClient)
     public List<StandingEntry>? ConferenceStandings { get; set; }
+
+    /// <summary>
+    /// True when the team appears to be out of season (no recent game and no upcoming game soon).
+    /// Used to suppress offseason teams from reports.
+    /// </summary>
+    public bool IsClearlyOutOfSeason(DateTimeOffset now)
+    {
+        var today = now.ToLocalTime().Date;
+        var lastGameDaysAgo = LastGame == null ? (int?)null : (int)(today - LastGame.Date.ToLocalTime().Date).TotalDays;
+        var nextGameDaysAhead = NextGame == null ? (int?)null : (int)(NextGame.Date.ToLocalTime().Date - today).TotalDays;
+
+        // Played recently or playing soon => in season.
+        if (lastGameDaysAgo.HasValue && lastGameDaysAgo.Value >= 0 && lastGameDaysAgo.Value <= 14) return false;
+        if (nextGameDaysAhead.HasValue && nextGameDaysAhead.Value >= 0 && nextGameDaysAhead.Value <= 14) return false;
+
+        // No recent game and no upcoming game in a reasonable window => offseason.
+        if ((nextGameDaysAhead == null || nextGameDaysAhead.Value > 21) &&
+            (lastGameDaysAgo == null || lastGameDaysAgo.Value > 21))
+        {
+            return true;
+        }
+
+        // Missing/unknown record with nothing close usually means offseason or bad data.
+        if (string.IsNullOrWhiteSpace(Record) || Record == "-")
+        {
+            var hasRecent = lastGameDaysAgo.HasValue && lastGameDaysAgo.Value >= 0 && lastGameDaysAgo.Value <= 21;
+            var hasSoon = nextGameDaysAhead.HasValue && nextGameDaysAhead.Value >= 0 && nextGameDaysAhead.Value <= 21;
+            if (!hasRecent && !hasSoon) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True when the team has game activity around "now" (played yesterday/today or plays today/tomorrow).
+    /// This is used to send reports only before/after games.
+    /// </summary>
+    public bool HasGameActivityAround(DateTimeOffset now, int daysBack = 1, int daysAhead = 1)
+    {
+        var today = now.ToLocalTime().Date;
+
+        if (LastGame != null)
+        {
+            var daysAgo = (int)(today - LastGame.Date.ToLocalTime().Date).TotalDays;
+            if (daysAgo >= 0 && daysAgo <= daysBack) return true;
+        }
+
+        if (NextGame != null)
+        {
+            var daysUntil = (int)(NextGame.Date.ToLocalTime().Date - today).TotalDays;
+            if (daysUntil >= 0 && daysUntil <= daysAhead) return true;
+        }
+
+        return false;
+    }
 }
 
 public sealed class GameResult
