@@ -148,13 +148,29 @@ internal static class Program
             }
         }
 
-        if (opts.Command == "run-once" || opts.Once)
+        if (opts.Command == "watch" || opts.Command == "postgame")
+        {
+            var minutes = opts.WatchMinutes ?? 15;
+            var configDir = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? Directory.GetCurrentDirectory();
+            var statePath = Path.Combine(configDir, ".postgame-state.json");
+            var state = new GameStateStore(statePath);
+            var watcher = new PostGameWatcher(config, reporter, renderer, sms, state);
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+            if (opts.Once)
+                await watcher.CheckOnceAsync(DateTimeOffset.Now, opts.DryRun, cts.Token);
+            else
+                await watcher.RunLoopAsync(TimeSpan.FromMinutes(minutes), opts.DryRun, cts.Token);
+            return 0;
+        }
+
+        if (opts.Command == "run-once" || opts.Command == "send" || opts.SendNow)
         {
             await RunOnceAsync(forceSend: opts.Force);
             return 0;
         }
 
-        if (opts.Command == "send" || opts.SendNow)
+        if (opts.Once)
         {
             await RunOnceAsync(forceSend: opts.Force);
             return 0;
@@ -170,22 +186,6 @@ internal static class Program
             using var cts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
             await scheduler.RunAsync(() => RunOnceAsync(forceSend: false), cts.Token);
-            return 0;
-        }
-
-        if (opts.Command == "watch" || opts.Command == "postgame")
-        {
-            var minutes = opts.WatchMinutes ?? 15;
-            var configDir = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? Directory.GetCurrentDirectory();
-            var statePath = Path.Combine(configDir, ".postgame-state.json");
-            var state = new GameStateStore(statePath);
-            var watcher = new PostGameWatcher(config, reporter, renderer, sms, state);
-            using var cts = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
-            if (opts.Once)
-                await watcher.CheckOnceAsync(DateTimeOffset.Now, opts.DryRun, cts.Token);
-            else
-                await watcher.RunLoopAsync(TimeSpan.FromMinutes(minutes), opts.DryRun, cts.Token);
             return 0;
         }
 

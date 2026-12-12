@@ -74,6 +74,8 @@ tr.me td{font-weight:700}
 
         Row(sb, "Record", r.Record);
         if (!string.IsNullOrWhiteSpace(r.DivisionName)) Row(sb, "Division", r.DivisionName!);
+        if (r.DivisionRank.HasValue && !string.IsNullOrWhiteSpace(r.DivisionName)) Row(sb, "Division Rank", $"#{r.DivisionRank} in {r.DivisionName}");
+        if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) Row(sb, "Division Record", r.DivisionRecord!);
         if (!string.IsNullOrWhiteSpace(r.ConferenceName)) Row(sb, "Conference", r.ConferenceName!);
         if (!string.IsNullOrWhiteSpace(r.GamesBehind)) Row(sb, "Games Behind", r.GamesBehind);
         if (r.PlayoffSeed.HasValue) Row(sb, "Seed", $"#{r.PlayoffSeed}");

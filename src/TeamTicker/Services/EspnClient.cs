@@ -55,6 +55,12 @@ public sealed class EspnClient
             if (standDoc != null) ParseStandings(standDoc.RootElement, report);
         }
 
+        // 3b) Compute division place from division membership + conference standings (works for NFL/MLB/NHL).
+        if (report.DivisionRank == null && !string.IsNullOrWhiteSpace(report.DivisionName))
+        {
+            TryComputeDivisionRank(report);
+        }
+
         // 4) Derive magic number / root-for / playoff notes
         EnrichPlayoffContext(report);
 
@@ -89,12 +95,16 @@ public sealed class EspnClient
         {
             foreach (var item in items.EnumerateArray())
             {
-                var type = item.GetString("type");
+                var type = (item.GetString("type") ?? "").ToLowerInvariant();
                 var summary = item.GetString("summary");
                 if (type == "total" && !string.IsNullOrEmpty(summary))
                 {
                     report.Record = summary;
                     ParseRecordSummary(summary, report);
+                }
+                if ((type == "vsdiv" || type == "division" || type == "vsdivision") && !string.IsNullOrEmpty(summary))
+                {
+                    report.DivisionRecord = summary;
                 }
                 // stats can carry streak / playoffSeed / gamesBehind
                 if (item.TryGetProperty("stats", out var stats))
@@ -334,6 +344,8 @@ public sealed class EspnClient
             // NBA-style: sometimes standingSummary already contains division; extract it.
             if (string.IsNullOrWhiteSpace(report.DivisionName))
                 report.DivisionName = NormalizeDivisionName(ExtractDivisionFromSummary(report.StandingSummary));
+            if (report.DivisionRank == null)
+                report.DivisionRank = ExtractDivisionRankFromSummary(report.StandingSummary, report.DivisionName);
         }
         catch { /* best effort */ }
     }
@@ -352,6 +364,16 @@ public sealed class EspnClient
             rest.Contains("West", StringComparison.OrdinalIgnoreCase) ||
             rest.Contains("Central", StringComparison.OrdinalIgnoreCase))
             return rest;
+        return null;
+    }
+
+    private static int? ExtractDivisionRankFromSummary(string? summary, string? divisionName)
+    {
+        if (string.IsNullOrWhiteSpace(summary) || string.IsNullOrWhiteSpace(divisionName)) return null;
+        if (!summary.Contains(divisionName, StringComparison.OrdinalIgnoreCase)) return null;
+        // "2nd in Central Division" / "1st in AFC North"
+        var m = System.Text.RegularExpressions.Regex.Match(summary, @"(?i)(\d+)(st|nd|rd|th)\s+in\s+");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out var n)) return n;
         return null;
     }
 
@@ -419,6 +441,45 @@ public sealed class EspnClient
         };
     }
 
+    private static void TryComputeDivisionRank(TeamReport report)
+    {
+        try
+        {
+            var standings = report.ConferenceStandings;
+            if (standings == null || standings.Count == 0) return;
+
+            // Build division membership using known division maps (works when standings are flat).
+            var sameDivision = standings
+                .Select(s => new { Entry = s, Div = NormalizeDivisionName(DivisionFallback(report.League, s.Abbreviation)) })
+                .Where(x => !string.IsNullOrWhiteSpace(x.Div) && string.Equals(x.Div, report.DivisionName, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Entry)
+                .ToList();
+
+            if (sameDivision.Count == 0) return;
+
+            // If win% is missing, approximate from W-L-T
+            foreach (var e in sameDivision)
+            {
+                if (e.WinPercent <= 0 && (e.Wins + e.Losses + e.Ties) > 0)
+                {
+                    var total = e.Wins + e.Losses + e.Ties;
+                    e.WinPercent = (e.Wins + (e.Ties * 0.5)) / total;
+                }
+            }
+
+            var ordered = sameDivision
+                .OrderByDescending(e => e.WinPercent)
+                .ThenByDescending(e => e.Wins)
+                .ThenBy(e => e.Losses)
+                .ThenBy(e => e.Abbreviation)
+                .ToList();
+
+            var idx = ordered.FindIndex(e => string.Equals(e.Abbreviation, report.Abbreviation, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) report.DivisionRank = idx + 1;
+        }
+        catch { /* best effort */ }
+    }
+
     private static void ParseStandings(JsonElement root, TeamReport report)
     {
         // ESPN standings structure: children = conferences -> (children=divisions) -> standings.entries
@@ -445,6 +506,8 @@ public sealed class EspnClient
         report.DivisionName = NormalizeDivisionName(match.entry.DivisionName ?? report.DivisionName);
         if (string.IsNullOrWhiteSpace(report.DivisionName))
             report.DivisionName = NormalizeDivisionName(DivisionFallback(report.League, report.Abbreviation) ?? ExtractDivisionFromSummary(report.StandingSummary));
+        if (report.DivisionRank == null)
+            report.DivisionRank = ExtractDivisionRankFromSummary(report.StandingSummary, report.DivisionName);
         report.PlayoffSeed ??= match.entry.PlayoffSeed > 0 ? match.entry.PlayoffSeed : null;
         report.ConferenceRank = match.entry.PlayoffSeed > 0 ? match.entry.PlayoffSeed : null;
         report.GamesBehind ??= match.entry.GamesBehind == 0 ? "-" : match.entry.GamesBehind.ToString("0.#");

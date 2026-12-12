@@ -63,6 +63,13 @@ public sealed class TextCardRenderer
             if (!string.IsNullOrWhiteSpace(r.ConferenceName)) parts.Add(r.ConferenceName!);
             sb.AppendLine($"Breakdown: {string.Join(" / ", parts)}");
         }
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) && (r.DivisionRank.HasValue || !string.IsNullOrWhiteSpace(r.DivisionRecord)))
+        {
+            var bits = new List<string>();
+            if (r.DivisionRank.HasValue) bits.Add($"#{r.DivisionRank} in {r.DivisionName}");
+            if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) bits.Add($"Div record {r.DivisionRecord}");
+            sb.AppendLine($"Division: {string.Join(" | ", bits)}");
+        }
         if (r.LastGame != null)
         {
             var g = r.LastGame;
@@ -121,6 +128,13 @@ public sealed class TextCardRenderer
             if (!string.IsNullOrWhiteSpace(r.DivisionName)) parts.Add($"Div: {r.DivisionName}");
             if (!string.IsNullOrWhiteSpace(r.ConferenceName)) parts.Add($"Conf: {r.ConferenceName}");
             sb.AppendLine($"  {string.Join("  |  ", parts)}");
+        }
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) && (r.DivisionRank.HasValue || !string.IsNullOrWhiteSpace(r.DivisionRecord)))
+        {
+            var bits = new List<string>();
+            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank}");
+            if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) bits.Add($"Div Rec: {r.DivisionRecord}");
+            sb.AppendLine($"  {string.Join("  |  ", bits)}");
         }
 
         if (!string.IsNullOrWhiteSpace(r.GamesBehind) || r.ConferenceRank.HasValue)
@@ -286,6 +300,20 @@ public sealed class TextCardRenderer
             if (!string.IsNullOrWhiteSpace(r.DivisionName)) parts.Add($"Div: {r.DivisionName}");
             if (!string.IsNullOrWhiteSpace(r.ConferenceName)) parts.Add($"Conf: {r.ConferenceName}");
             sb.AppendLine($"  {string.Join("  |  ", parts)}");
+        }
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) && (r.DivisionRank.HasValue || !string.IsNullOrWhiteSpace(r.DivisionRecord)))
+        {
+            var bits = new List<string>();
+            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank} in {r.DivisionName}");
+            if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) bits.Add($"Div Rec: {r.DivisionRecord}");
+            sb.AppendLine($"  {string.Join("  |  ", bits)}");
+        }
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) && (r.DivisionRank.HasValue || !string.IsNullOrWhiteSpace(r.DivisionRecord)))
+        {
+            var bits = new List<string>();
+            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank}");
+            if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) bits.Add($"Div Rec: {r.DivisionRecord}");
+            sb.AppendLine($"  {string.Join("  |  ", bits)}");
         }
         sb.AppendLine();
         if (g != null)

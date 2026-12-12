@@ -17,6 +17,8 @@ public sealed class TeamReport
     public int? ConferenceRank { get; set; }
     public string? DivisionName { get; set; }
     public string? ConferenceName { get; set; }
+    public string? DivisionRecord { get; set; }
+    public int? DivisionRank { get; set; }
     public string? Streak { get; set; }
 
     public GameResult? LastGame { get; set; }

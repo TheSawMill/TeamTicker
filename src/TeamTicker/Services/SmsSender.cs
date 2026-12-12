@@ -127,6 +127,7 @@ public sealed class EmailGatewaySmsSender : ISmsSender
         mail.HeadersEncoding = Encoding.UTF8;
         mail.To.Add(toAddress);
 
+        Console.WriteLine($"[sms] Email gateway target: {MaskEmailAddress(toAddress)} (carrier={user.Carrier ?? "auto"}, chars={smsBody.Length})");
         await Task.Run(() => client.Send(mail), ct);
     }
 
@@ -161,6 +162,21 @@ public sealed class EmailGatewaySmsSender : ISmsSender
         mail.AlternateViews.Add(htmlView);
 
         await Task.Run(() => client.Send(mail), ct);
+    }
+
+    private static string MaskEmailAddress(string addr)
+    {
+        if (string.IsNullOrWhiteSpace(addr)) return "(none)";
+        var at = addr.IndexOf('@');
+        if (at <= 1) return "***" + (at >= 0 ? addr[at..] : "");
+        return addr[0] + "***" + addr[(at - 1)..];
+    }
+
+    private static string MaskPhone(string phone)
+    {
+        var digits = NormalizeDigits(phone);
+        if (digits.Length <= 4) return "****";
+        return new string('*', Math.Max(0, digits.Length - 4)) + digits[^4..];
     }
 
     public static string ResolveGatewayAddress(UserConfig user, EmailGatewayConfig gw)

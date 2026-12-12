@@ -58,6 +58,8 @@ public sealed class PostGameWatcher
                 if (dryRun || (_config.Sms.Provider ?? "").Equals("console", StringComparison.OrdinalIgnoreCase))
                 {
                     Console.WriteLine($"[dry-run] Would send postgame update to {user.Name} for {report.TeamName} ({g.EventId})");
+                    if (!string.IsNullOrWhiteSpace(user.Email))
+                        Console.WriteLine($"[dry-run] Would also email postgame report to {user.Email}");
                 }
                 else
                 {
