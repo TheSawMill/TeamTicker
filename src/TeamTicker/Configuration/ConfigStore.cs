@@ -26,6 +26,15 @@ public static class ConfigStore
         return config;
     }
 
+    public static void Save(string path, AppConfig config)
+    {
+        Validate(config);
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var json = JsonSerializer.Serialize(config, JsonOptions);
+        File.WriteAllText(path, json);
+    }
+
     public static void WriteSample(string path)
     {
         var dir = Path.GetDirectoryName(path);
