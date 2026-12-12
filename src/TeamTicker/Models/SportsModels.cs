@@ -88,6 +88,7 @@ public sealed class TeamReport
 
 public sealed class GameResult
 {
+    public string? EventId { get; set; }
     public DateTimeOffset Date { get; set; }
     public string Opponent { get; set; } = "";
     public string OpponentAbbrev { get; set; } = "";
@@ -97,6 +98,9 @@ public sealed class GameResult
     public bool Won { get; set; }
     public bool Final { get; set; }
     public string Status { get; set; } = "";
+    public List<string> TeamStats { get; set; } = new();
+    public List<string> OpponentStats { get; set; } = new();
+    public List<string> Leaders { get; set; } = new();
 }
 
 public sealed class GameInfo
@@ -129,4 +133,6 @@ public sealed class StandingEntry
     public int PlayoffSeed { get; set; }
     public int? ConferenceRank { get; set; }
     public string? Clincher { get; set; }
+    public string? DivisionName { get; set; }
+    public string? ConferenceName { get; set; }
 }

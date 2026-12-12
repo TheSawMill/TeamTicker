@@ -73,6 +73,8 @@ tr.me td{font-weight:700}
         sb.AppendLine($"<div class='meta'>{H(r.League.ToUpperInvariant())} &bull; {H(r.StandingSummary)}</div>");
 
         Row(sb, "Record", r.Record);
+        if (!string.IsNullOrWhiteSpace(r.DivisionName)) Row(sb, "Division", r.DivisionName!);
+        if (!string.IsNullOrWhiteSpace(r.ConferenceName)) Row(sb, "Conference", r.ConferenceName!);
         if (!string.IsNullOrWhiteSpace(r.GamesBehind)) Row(sb, "Games Behind", r.GamesBehind);
         if (r.PlayoffSeed.HasValue) Row(sb, "Seed", $"#{r.PlayoffSeed}");
         if (!string.IsNullOrWhiteSpace(r.Streak)) Row(sb, "Streak", r.Streak!);
@@ -92,6 +94,14 @@ tr.me td{font-weight:700}
             var pct = (int)Math.Round((double)g.TeamScore / total * 100);
             sb.AppendLine($"<div class='bar'><div class='us' style='width:{pct}%'></div><div class='them' style='width:{100-pct}%'></div></div>");
             sb.AppendLine($"<div class='small'>{H(r.Abbreviation)} {g.TeamScore} &mdash; {H(g.OpponentAbbrev)} {g.OpponentScore}</div>");
+            if (g.TeamStats.Count > 0)
+                sb.AppendLine($"<div class='small' style='margin-top:8px'><strong>Team stats:</strong> {H(string.Join(" | ", g.TeamStats))}</div>");
+            if (g.Leaders.Count > 0)
+            {
+                sb.AppendLine("<div class='small' style='margin-top:6px'><strong>Leaders:</strong></div><ul class='small'>");
+                foreach (var l in g.Leaders.Take(4)) sb.AppendLine($"<li>{H(l)}</li>");
+                sb.AppendLine("</ul>");
+            }
         }
         else
         {

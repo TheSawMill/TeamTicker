@@ -4,9 +4,10 @@ obj/
 **/bin/
 **/obj/
 
-# local config (may contain secrets)
+# local config (may contain secrets / local state)
 config/config.json
 config/*.local.json
+config/.postgame-state.json
 
 # generated reports
 reports/

@@ -34,7 +34,11 @@ public sealed class EspnClient
         var teamUrl = $"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/teams/{WebUtility.UrlEncode(teamId)}";
         using (var teamDoc = await GetJsonAsync(teamUrl, ct))
         {
-            if (teamDoc != null) ParseTeamDoc(teamDoc.RootElement, report);
+            if (teamDoc != null)
+            {
+                ParseTeamDoc(teamDoc.RootElement, report);
+                await TryEnrichDivisionAsync(teamDoc.RootElement, report, ct);
+            }
         }
 
         // 2) Schedule (for last night's / most recent completed game)
@@ -53,6 +57,12 @@ public sealed class EspnClient
 
         // 4) Derive magic number / root-for / playoff notes
         EnrichPlayoffContext(report);
+
+        // 5) Post-game stats for last completed game (best-effort)
+        if (report.LastGame != null && !string.IsNullOrWhiteSpace(report.LastGame.EventId))
+        {
+            try { await EnrichGameStatsAsync(sport, league, report, ct); } catch { /* best effort */ }
+        }
 
         return report;
     }
@@ -225,8 +235,10 @@ public sealed class EspnClient
 
         var status = comp.GetPath("status", "type", "shortDetail")?.GetString() ?? "Final";
 
+        var eventId = ev.GetString("id") ?? comp.GetString("id");
         return new GameResult
         {
+            EventId = eventId,
             Date = date,
             Opponent = them.Value.GetPath("team", "displayName")?.GetString() ?? them.Value.GetPath("team", "name")?.GetString() ?? "Opponent",
             OpponentAbbrev = them.Value.GetPath("team", "abbreviation")?.GetString() ?? "",
@@ -292,9 +304,124 @@ public sealed class EspnClient
         }
     }
 
+    private async Task TryEnrichDivisionAsync(JsonElement teamRoot, TeamReport report, CancellationToken ct)
+    {
+        try
+        {
+            if (!teamRoot.TryGetProperty("team", out var team)) return;
+            if (!team.TryGetProperty("groups", out var groups)) return;
+            var id = groups.GetString("id");
+            var isConference = groups.TryGetProperty("isConference", out var ic) && ic.ValueKind == JsonValueKind.True;
+            var parentId = groups.GetPath("parent", "id")?.GetString();
+
+            // If group is a division (not conference), fetch its name.
+            if (!isConference && !string.IsNullOrWhiteSpace(id))
+            {
+                var url = $"https://sports.core.api.espn.com/v2/sports/{report.Sport}/leagues/{report.League}/groups/{WebUtility.UrlEncode(id)}";
+                using var doc = await GetJsonAsync(url, ct);
+                if (doc != null)
+                {
+                    report.DivisionName ??= doc.RootElement.GetString("name") ?? doc.RootElement.GetString("shortName");
+                    // parent might be conference
+                    var parentRef = doc.RootElement.GetPath("parent", "$ref")?.GetString();
+                    // not resolving ref to avoid extra call; conference usually already known
+                }
+            }
+            // If group is conference, standings API is flat; use fallback map.
+            if (string.IsNullOrWhiteSpace(report.DivisionName))
+                report.DivisionName = NormalizeDivisionName(DivisionFallback(report.League, report.Abbreviation));
+
+            // NBA-style: sometimes standingSummary already contains division; extract it.
+            if (string.IsNullOrWhiteSpace(report.DivisionName))
+                report.DivisionName = NormalizeDivisionName(ExtractDivisionFromSummary(report.StandingSummary));
+        }
+        catch { /* best effort */ }
+    }
+
+    private static string? ExtractDivisionFromSummary(string? summary)
+    {
+        if (string.IsNullOrWhiteSpace(summary)) return null;
+        // e.g. "2nd in Central Division"
+        var idx = summary.IndexOf(" in ", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return null;
+        var rest = summary[(idx + 4)..].Trim();
+        if (rest.Contains("Division", StringComparison.OrdinalIgnoreCase) ||
+            rest.Contains("North", StringComparison.OrdinalIgnoreCase) ||
+            rest.Contains("South", StringComparison.OrdinalIgnoreCase) ||
+            rest.Contains("East", StringComparison.OrdinalIgnoreCase) ||
+            rest.Contains("West", StringComparison.OrdinalIgnoreCase) ||
+            rest.Contains("Central", StringComparison.OrdinalIgnoreCase))
+            return rest;
+        return null;
+    }
+
+    private static string? NormalizeDivisionName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return name;
+        return name.Trim() switch
+        {
+            "American League East" => "AL East",
+            "American League Central" => "AL Central",
+            "American League West" => "AL West",
+            "National League East" => "NL East",
+            "National League Central" => "NL Central",
+            "National League West" => "NL West",
+            _ => name.Trim()
+        };
+    }
+
+    private static string? DivisionFallback(string league, string abbr)
+    {
+        var key = abbr.ToUpperInvariant();
+        return league.ToLowerInvariant() switch
+        {
+            "nfl" => key switch
+            {
+                "BAL" or "CIN" or "CLE" or "PIT" => "AFC North",
+                "BUF" or "MIA" or "NE" or "NYJ" => "AFC East",
+                "HOU" or "IND" or "JAX" or "TEN" => "AFC South",
+                "DEN" or "KC" or "LV" or "LAC" => "AFC West",
+                "CHI" or "DET" or "GB" or "MIN" => "NFC North",
+                "DAL" or "NYG" or "PHI" or "WSH" => "NFC East",
+                "ATL" or "CAR" or "NO" or "TB" => "NFC South",
+                "ARI" or "LAR" or "SF" or "SEA" => "NFC West",
+                _ => null
+            },
+            "mlb" => key switch
+            {
+                "BAL" or "BOS" or "NYY" or "TB" or "TOR" => "AL East",
+                "CHW" or "CLE" or "DET" or "KC" or "MIN" => "AL Central",
+                "HOU" or "LAA" or "ATH" or "SEA" or "TEX" => "AL West",
+                "ATL" or "MIA" or "NYM" or "PHI" or "WSH" or "WAS" => "NL East",
+                "CHC" or "CIN" or "MIL" or "PIT" or "STL" => "NL Central",
+                "ARI" or "COL" or "LAD" or "SD" or "SF" => "NL West",
+                _ => null
+            },
+            "nba" => key switch
+            {
+                "BOS" or "BKN" or "NY" or "NYK" or "PHI" or "TOR" => "Atlantic",
+                "CHI" or "CLE" or "DET" or "IND" or "MIL" => "Central",
+                "ATL" or "CHA" or "MIA" or "ORL" or "WAS" or "WSH" => "Southeast",
+                "DEN" or "MIN" or "OKC" or "POR" or "UTA" or "UTAH" => "Northwest",
+                "GS" or "GSW" or "LAC" or "LAL" or "PHX" or "SAC" => "Pacific",
+                "DAL" or "HOU" or "MEM" or "NO" or "NOP" or "SA" or "SAS" => "Southwest",
+                _ => null
+            },
+            "nhl" => key switch
+            {
+                "BOS" or "BUF" or "DET" or "FLA" or "MTL" or "OTT" or "TB" or "TOR" => "Atlantic",
+                "CAR" or "CBJ" or "NJD" or "NYI" or "NYR" or "PHI" or "PIT" or "WSH" => "Metropolitan",
+                "CHI" or "COL" or "DAL" or "MIN" or "NSH" or "STL" or "UTA" or "WPG" => "Central",
+                "ANA" or "CGY" or "EDM" or "LA" or "LAK" or "SEA" or "SJ" or "SJS" or "VAN" or "VGK" => "Pacific",
+                _ => null
+            },
+            _ => null
+        };
+    }
+
     private static void ParseStandings(JsonElement root, TeamReport report)
     {
-        // ESPN standings structure: children = conferences -> groups? or standings.entries
+        // ESPN standings structure: children = conferences -> (children=divisions) -> standings.entries
         if (!root.TryGetProperty("children", out var children) || children.ValueKind != JsonValueKind.Array) return;
 
         var allEntries = new List<(string conf, StandingEntry entry)>();
@@ -302,7 +429,7 @@ public sealed class EspnClient
         foreach (var conf in children.EnumerateArray())
         {
             var confName = conf.GetString("name") ?? conf.GetString("abbreviation") ?? "";
-            ExtractEntries(conf, confName, allEntries);
+            ExtractEntries(conf, confName, null, allEntries);
         }
 
         if (allEntries.Count == 0) return;
@@ -315,6 +442,9 @@ public sealed class EspnClient
         if (match.entry == null) return;
 
         report.ConferenceName = match.conf;
+        report.DivisionName = NormalizeDivisionName(match.entry.DivisionName ?? report.DivisionName);
+        if (string.IsNullOrWhiteSpace(report.DivisionName))
+            report.DivisionName = NormalizeDivisionName(DivisionFallback(report.League, report.Abbreviation) ?? ExtractDivisionFromSummary(report.StandingSummary));
         report.PlayoffSeed ??= match.entry.PlayoffSeed > 0 ? match.entry.PlayoffSeed : null;
         report.ConferenceRank = match.entry.PlayoffSeed > 0 ? match.entry.PlayoffSeed : null;
         report.GamesBehind ??= match.entry.GamesBehind == 0 ? "-" : match.entry.GamesBehind.ToString("0.#");
@@ -329,7 +459,7 @@ public sealed class EspnClient
             .ToList();
     }
 
-    private static void ExtractEntries(JsonElement node, string confName, List<(string conf, StandingEntry entry)> output)
+    private static void ExtractEntries(JsonElement node, string confName, string? divisionName, List<(string conf, StandingEntry entry)> output)
     {
         // standings.entries
         if (node.TryGetProperty("standings", out var standings) &&
@@ -339,7 +469,12 @@ public sealed class EspnClient
             foreach (var e in entries.EnumerateArray())
             {
                 var entry = ParseStandingEntry(e);
-                if (entry != null) output.Add((confName, entry));
+                if (entry != null)
+                {
+                    entry.ConferenceName = confName;
+                    entry.DivisionName = divisionName;
+                    output.Add((confName, entry));
+                }
             }
         }
 
@@ -348,9 +483,9 @@ public sealed class EspnClient
         {
             foreach (var child in children.EnumerateArray())
             {
-                var childName = child.GetString("name") ?? confName;
+                var childName = child.GetString("name") ?? child.GetString("abbreviation") ?? divisionName;
                 // Some structures nest conference->division->standings
-                ExtractEntries(child, confName, output);
+                ExtractEntries(child, confName, childName ?? divisionName, output);
             }
         }
     }
@@ -508,6 +643,92 @@ public sealed class EspnClient
         // Division note from standingSummary
         if (!string.IsNullOrWhiteSpace(report.StandingSummary) && !report.PlayoffNotes.Any(n => n.Contains(report.StandingSummary)))
             report.PlayoffNotes.Insert(0, report.StandingSummary);
+    }
+
+    private async Task EnrichGameStatsAsync(string sport, string league, TeamReport report, CancellationToken ct)
+    {
+        var eventId = report.LastGame?.EventId;
+        if (string.IsNullOrWhiteSpace(eventId)) return;
+        var url = $"https://site.api.espn.com/apis/site/v2/sports/{sport}/{league}/summary?event={WebUtility.UrlEncode(eventId)}";
+        using var doc = await GetJsonAsync(url, ct);
+        if (doc == null) return;
+        var root = doc.RootElement;
+
+        // team stats (boxscore.teams)
+        if (root.TryGetProperty("boxscore", out var box) && box.TryGetProperty("teams", out var teams) && teams.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var t in teams.EnumerateArray())
+            {
+                var abbr = t.GetPath("team", "abbreviation")?.GetString() ?? "";
+                var isUs = string.Equals(abbr, report.Abbreviation, StringComparison.OrdinalIgnoreCase);
+                var stats = ParseTeamStatLines(t, league);
+                if (isUs) report.LastGame!.TeamStats = stats;
+                else report.LastGame!.OpponentStats = stats;
+            }
+        }
+
+        // leaders
+        if (root.TryGetProperty("leaders", out var leaders) && leaders.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var cat in leaders.EnumerateArray())
+            {
+                var catName = cat.GetString("displayName") ?? cat.GetString("name") ?? "";
+                if (!cat.TryGetProperty("leaders", out var items) || items.ValueKind != JsonValueKind.Array) continue;
+                foreach (var item in items.EnumerateArray())
+                {
+                    var athlete = item.GetPath("athlete", "displayName")?.GetString() ?? item.GetPath("athlete", "shortName")?.GetString();
+                    var value = item.GetString("displayValue");
+                    var teamAbbr = item.GetPath("team", "abbreviation")?.GetString();
+                    if (string.IsNullOrWhiteSpace(athlete) || string.IsNullOrWhiteSpace(value)) continue;
+                    var prefix = string.IsNullOrWhiteSpace(teamAbbr) ? "" : $"{teamAbbr} ";
+                    report.LastGame!.Leaders.Add($"{prefix}{athlete} - {value} {catName}".Trim());
+                    break; // top leader per category
+                }
+                if (report.LastGame!.Leaders.Count >= 4) break;
+            }
+        }
+    }
+
+    private static List<string> ParseTeamStatLines(JsonElement teamNode, string league)
+    {
+        var result = new List<string>();
+        if (!teamNode.TryGetProperty("statistics", out var stats) || stats.ValueKind != JsonValueKind.Array) return result;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in stats.EnumerateArray())
+        {
+            var name = s.GetString("name") ?? s.GetString("abbreviation") ?? "";
+            var dv = s.GetString("displayValue");
+            if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(dv)) map[name] = dv!;
+        }
+
+        string? Get(params string[] keys)
+        {
+            foreach (var k in keys) if (map.TryGetValue(k, out var v)) return v;
+            return null;
+        }
+
+        if (league == "mlb")
+        {
+            void Add(string label, params string[] keys) { var v = Get(keys); if (!string.IsNullOrWhiteSpace(v)) result.Add($"{label} {v}"); }
+            Add("H", "hits"); Add("HR", "homeRuns"); Add("RBI", "RBIs", "runsBattedIn"); Add("SO", "strikeouts"); Add("ERR", "errors");
+        }
+        else if (league == "nfl")
+        {
+            void Add(string label, params string[] keys) { var v = Get(keys); if (!string.IsNullOrWhiteSpace(v)) result.Add($"{label} {v}"); }
+            Add("Tot Yds", "totalYards"); Add("Pass Yds", "netPassingYards", "passingYards"); Add("Rush Yds", "rushingYards"); Add("TO", "turnovers"); Add("1st Downs", "firstDowns");
+        }
+        else if (league == "nba" || league == "wnba")
+        {
+            void Add(string label, params string[] keys) { var v = Get(keys); if (!string.IsNullOrWhiteSpace(v)) result.Add($"{label} {v}"); }
+            Add("FG%", "fieldGoalPct"); Add("3P%", "threePointFieldGoalPct", "threePointPct"); Add("REB", "rebounds", "totalRebounds"); Add("AST", "assists"); Add("TO", "turnovers");
+        }
+        else if (league == "nhl")
+        {
+            void Add(string label, params string[] keys) { var v = Get(keys); if (!string.IsNullOrWhiteSpace(v)) result.Add($"{label} {v}"); }
+            Add("SOG", "shots", "shotsTotal"); Add("Hits", "hits"); Add("PPG", "powerPlayGoals"); Add("PIM", "penaltyMinutes");
+        }
+
+        return result.Take(5).ToList();
     }
 }
 

@@ -173,6 +173,22 @@ internal static class Program
             return 0;
         }
 
+        if (opts.Command == "watch" || opts.Command == "postgame")
+        {
+            var minutes = opts.WatchMinutes ?? 15;
+            var configDir = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? Directory.GetCurrentDirectory();
+            var statePath = Path.Combine(configDir, ".postgame-state.json");
+            var state = new GameStateStore(statePath);
+            var watcher = new PostGameWatcher(config, reporter, renderer, sms, state);
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+            if (opts.Once)
+                await watcher.CheckOnceAsync(DateTimeOffset.Now, opts.DryRun, cts.Token);
+            else
+                await watcher.RunLoopAsync(TimeSpan.FromMinutes(minutes), opts.DryRun, cts.Token);
+            return 0;
+        }
+
         if (opts.Command == "web" || opts.Command == "serve")
         {
             return await TeamTicker.Web.WebDashboard.RunAsync(args, configPath);
@@ -195,6 +211,7 @@ Commands:
   run-once             Build and send (or print) reports once (default)
   send                 Same as run-once
   daemon               Run forever and check daily at the configured time
+  watch                Poll for final scores and send post-game win/loss updates
   web                  Start local web dashboard (LAN)
 
 Options:
@@ -203,6 +220,7 @@ Options:
   --once               Run once and exit (same as run-once)
   --force              Send even if no team is in the game-day window
   --port <number>      Web UI port (default: 8787)
+  --interval <min>     Watch poll interval in minutes (default: 15)
   --help, -h           Show this help
 
 Behavior:
@@ -215,6 +233,7 @@ Examples:
   dotnet run -- --config config/config.json --dry-run --force
   dotnet run -- --config config/config.json run-once
   dotnet run -- --config config/config.json daemon
+  dotnet run -- --config config/config.json watch --interval 15
   dotnet run -- --config config/config.json web --port 8787
 
 Environment overrides (optional):
@@ -250,6 +269,7 @@ internal sealed class Args
     public bool SendNow { get; set; }
     public bool Force { get; set; }
     public bool ShowHelp { get; set; }
+    public int? WatchMinutes { get; set; }
 
     public static Args Parse(string[] args)
     {
@@ -275,10 +295,15 @@ internal sealed class Args
                 case "--config":
                     if (i + 1 < args.Length) a.ConfigPath = args[++i];
                     break;
+                case "--interval":
+                    if (i + 1 < args.Length && int.TryParse(args[++i], out var mins)) a.WatchMinutes = mins;
+                    break;
                 case "init":
                 case "run-once":
                 case "send":
                 case "daemon":
+                case "watch":
+                case "postgame":
                 case "web":
                 case "serve":
                     a.Command = arg;

@@ -56,6 +56,13 @@ public sealed class TextCardRenderer
         };
         sb.AppendLine($"{sportIcon} {r.TeamName.ToUpperInvariant()} ({r.Record})");
         if (!string.IsNullOrWhiteSpace(r.StandingSummary)) sb.AppendLine($"Standings: {r.StandingSummary}");
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) || !string.IsNullOrWhiteSpace(r.ConferenceName))
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(r.DivisionName)) parts.Add(r.DivisionName!);
+            if (!string.IsNullOrWhiteSpace(r.ConferenceName)) parts.Add(r.ConferenceName!);
+            sb.AppendLine($"Breakdown: {string.Join(" / ", parts)}");
+        }
         if (r.LastGame != null)
         {
             var g = r.LastGame;
@@ -64,6 +71,10 @@ public sealed class TextCardRenderer
             var wl = g.Won ? "W" : "L";
             var vs = g.Home ? "vs" : "@";
             sb.AppendLine($"{when}: {wl} {g.TeamScore}-{g.OpponentScore} {vs} {g.OpponentAbbrev}");
+            if (g.TeamStats.Count > 0)
+                sb.AppendLine($"Stats: {string.Join(", ", g.TeamStats.Take(4))}");
+            if (g.Leaders.Count > 0)
+                sb.AppendLine($"Leaders: {string.Join(" | ", g.Leaders.Take(2))}");
         }
         if (r.NextGame != null)
         {
@@ -99,13 +110,26 @@ public sealed class TextCardRenderer
         if (!string.IsNullOrWhiteSpace(r.Streak)) recordLine += $"  |  Streak: {r.Streak}";
         sb.AppendLine(recordLine);
 
-        if (!string.IsNullOrWhiteSpace(r.StandingSummary))
-            sb.AppendLine($"  Standing: {r.StandingSummary}");
-        else if (r.PlayoffSeed.HasValue && !string.IsNullOrWhiteSpace(r.ConferenceName))
-            sb.AppendLine($"  Standing: #{r.PlayoffSeed} in {r.ConferenceName}");
+        var standing = r.StandingSummary;
+        if (string.IsNullOrWhiteSpace(standing) && r.PlayoffSeed.HasValue && !string.IsNullOrWhiteSpace(r.ConferenceName))
+            standing = $"#{r.PlayoffSeed} in {r.ConferenceName}";
+        if (!string.IsNullOrWhiteSpace(standing))
+            sb.AppendLine($"  Standing: {standing}");
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) || !string.IsNullOrWhiteSpace(r.ConferenceName))
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(r.DivisionName)) parts.Add($"Div: {r.DivisionName}");
+            if (!string.IsNullOrWhiteSpace(r.ConferenceName)) parts.Add($"Conf: {r.ConferenceName}");
+            sb.AppendLine($"  {string.Join("  |  ", parts)}");
+        }
 
-        if (!string.IsNullOrWhiteSpace(r.GamesBehind))
-            sb.AppendLine($"  GB: {r.GamesBehind}" + (r.ConferenceRank.HasValue ? $"  |  Seed: #{r.ConferenceRank}" : ""));
+        if (!string.IsNullOrWhiteSpace(r.GamesBehind) || r.ConferenceRank.HasValue)
+        {
+            var bits = new List<string>();
+            if (!string.IsNullOrWhiteSpace(r.GamesBehind)) bits.Add($"GB: {r.GamesBehind}");
+            if (r.ConferenceRank.HasValue) bits.Add($"Seed: #{r.ConferenceRank}");
+            sb.AppendLine($"  {string.Join("  |  ", bits)}");
+        }
 
         // Last game
         sb.AppendLine("  ── Last Game ──");
@@ -119,8 +143,16 @@ public sealed class TextCardRenderer
             var wl = g.Won ? "W" : "L";
             var vs = g.Home ? "vs" : "@";
             var score = $"{g.TeamScore}-{g.OpponentScore}";
-            sb.AppendLine($"  {when}: {wl} {score} {vs} {g.OpponentAbbrev}");
+            sb.AppendLine($"  {when}: {wl} {score} {vs} {g.OpponentAbbrev} ({g.Status})");
             sb.AppendLine($"  {ScoreBar(g.TeamScore, g.OpponentScore, r.Abbreviation, g.OpponentAbbrev)}");
+            if (g.TeamStats.Count > 0)
+                sb.AppendLine($"  Stats: {string.Join(" | ", g.TeamStats.Take(5))}");
+            if (g.Leaders.Count > 0)
+            {
+                sb.AppendLine("  Leaders:");
+                foreach (var l in g.Leaders.Take(3))
+                    sb.AppendLine($"   - {Truncate(l, 48)}");
+            }
         }
         else
         {
@@ -212,6 +244,72 @@ public sealed class TextCardRenderer
         var labelUs = string.IsNullOrEmpty(teamAbbrev) ? "US" : teamAbbrev;
         var labelThem = string.IsNullOrEmpty(oppAbbrev) ? "OPP" : oppAbbrev;
         return $"{labelUs} [{bar}] {labelThem}";
+    }
+
+    public string RenderPostGame(string userName, TeamReport r, DateTimeOffset now, bool compact = false)
+    {
+        var sb = new StringBuilder();
+        var date = now.ToLocalTime().ToString("ddd MMM d, yyyy");
+        var g = r.LastGame;
+        var wl = g?.Won == true ? "WIN" : "LOSS";
+        var icon = r.League.ToLowerInvariant() switch { "nba" or "wnba" => "🏀", "nfl" => "🏈", "mlb" => "⚾", "nhl" => "🏒", _ => "🏟️" };
+
+        if (compact)
+        {
+            sb.AppendLine($"TEAM TICKER FINAL: {r.TeamName} {wl}");
+            sb.AppendLine($"Hey {userName}! {date}");
+            if (g != null)
+            {
+                var vs = g.Home ? "vs" : "@";
+                sb.AppendLine($"{icon} {r.TeamName}: {(g.Won ? "W" : "L")} {g.TeamScore}-{g.OpponentScore} {vs} {g.OpponentAbbrev}");
+                if (!string.IsNullOrWhiteSpace(r.Record)) sb.AppendLine($"Record: {r.Record}");
+                if (!string.IsNullOrWhiteSpace(r.StandingSummary)) sb.AppendLine($"Standings: {r.StandingSummary}");
+                if (!string.IsNullOrWhiteSpace(r.DivisionName) || !string.IsNullOrWhiteSpace(r.ConferenceName))
+                    sb.AppendLine($"Breakdown: {string.Join(" / ", new[] { r.DivisionName, r.ConferenceName }.Where(x => !string.IsNullOrWhiteSpace(x)))}");
+                if (g.TeamStats.Count > 0) sb.AppendLine($"Stats: {string.Join(", ", g.TeamStats.Take(4))}");
+                if (g.Leaders.Count > 0) sb.AppendLine($"Leaders: {string.Join(" | ", g.Leaders.Take(2))}");
+            }
+            sb.AppendLine("Powered by TeamTicker");
+            return sb.ToString().TrimEnd();
+        }
+
+        sb.AppendLine("┏━━━━━━━━━━━━━━━━━━━━━━━━━━┓");
+        sb.AppendLine($"┃  {icon} FINAL: {wl,-15}┃");
+        sb.AppendLine("┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛");
+        sb.AppendLine($"Hey {userName}! {date}");
+        sb.AppendLine();
+        sb.AppendLine($"  {r.TeamName.ToUpperInvariant()} ({r.Record})");
+        if (!string.IsNullOrWhiteSpace(r.StandingSummary)) sb.AppendLine($"  Standing: {r.StandingSummary}");
+        if (!string.IsNullOrWhiteSpace(r.DivisionName) || !string.IsNullOrWhiteSpace(r.ConferenceName))
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(r.DivisionName)) parts.Add($"Div: {r.DivisionName}");
+            if (!string.IsNullOrWhiteSpace(r.ConferenceName)) parts.Add($"Conf: {r.ConferenceName}");
+            sb.AppendLine($"  {string.Join("  |  ", parts)}");
+        }
+        sb.AppendLine();
+        if (g != null)
+        {
+            var vs = g.Home ? "vs" : "@";
+            sb.AppendLine($"  Final: {(g.Won ? "W" : "L")} {g.TeamScore}-{g.OpponentScore} {vs} {g.Opponent} ({g.OpponentAbbrev})");
+            sb.AppendLine($"  {ScoreBar(g.TeamScore, g.OpponentScore, r.Abbreviation, g.OpponentAbbrev)}");
+            if (g.TeamStats.Count > 0) sb.AppendLine($"  Team stats: {string.Join(" | ", g.TeamStats.Take(5))}");
+            if (g.Leaders.Count > 0)
+            {
+                sb.AppendLine("  Game leaders:");
+                foreach (var l in g.Leaders.Take(4)) sb.AppendLine($"   - {Truncate(l, 52)}");
+            }
+        }
+        if (r.NextGame != null)
+        {
+            var ng = r.NextGame;
+            var vs = ng.Home ? "vs" : "@";
+            sb.AppendLine();
+            sb.AppendLine($"  Next: {ng.Date.ToLocalTime():MMM d h:mm tt} {vs} {ng.OpponentAbbrev}");
+        }
+        sb.AppendLine();
+        sb.AppendLine("Powered by TeamTicker");
+        return sb.ToString().TrimEnd();
     }
 
     private static string Truncate(string s, int max)
