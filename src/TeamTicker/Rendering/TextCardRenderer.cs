@@ -132,7 +132,7 @@ public sealed class TextCardRenderer
         if (!string.IsNullOrWhiteSpace(r.DivisionName) && (r.DivisionRank.HasValue || !string.IsNullOrWhiteSpace(r.DivisionRecord)))
         {
             var bits = new List<string>();
-            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank}");
+            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank} in {r.DivisionName}");
             if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) bits.Add($"Div Rec: {r.DivisionRecord}");
             sb.AppendLine($"  {string.Join("  |  ", bits)}");
         }
@@ -311,7 +311,7 @@ public sealed class TextCardRenderer
         if (!string.IsNullOrWhiteSpace(r.DivisionName) && (r.DivisionRank.HasValue || !string.IsNullOrWhiteSpace(r.DivisionRecord)))
         {
             var bits = new List<string>();
-            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank}");
+            if (r.DivisionRank.HasValue) bits.Add($"Div Rank: #{r.DivisionRank} in {r.DivisionName}");
             if (!string.IsNullOrWhiteSpace(r.DivisionRecord)) bits.Add($"Div Rec: {r.DivisionRecord}");
             sb.AppendLine($"  {string.Join("  |  ", bits)}");
         }

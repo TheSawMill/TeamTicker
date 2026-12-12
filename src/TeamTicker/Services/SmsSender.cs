@@ -100,7 +100,7 @@ public sealed class EmailGatewaySmsSender : ISmsSender
         if (string.IsNullOrWhiteSpace(gw.SmtpHost)) throw new InvalidOperationException("EmailGateway.SmtpHost is not configured.");
         if (string.IsNullOrWhiteSpace(gw.FromAddress)) throw new InvalidOperationException("EmailGateway.FromAddress is not configured.");
 
-        var toAddress = ResolveGatewayAddress(user, gw);
+        var toAddresses = ResolveGatewayAddresses(user, gw);
 
         using var client = new SmtpClient(gw.SmtpHost, gw.SmtpPort)
         {
@@ -115,20 +115,37 @@ public sealed class EmailGatewaySmsSender : ISmsSender
         // Carrier gateways can mangle/truncate long Unicode messages.
         // Send a short, plain ASCII summary for the text and rely on email/web for full details.
         var smsBody = BuildSmsFriendlyBody(message);
-        var mail = new MailMessage
+        Exception? lastError = null;
+        var sent = 0;
+        foreach (var toAddress in toAddresses)
         {
-            From = new MailAddress(gw.FromAddress),
-            Subject = "TeamTicker",
-            Body = smsBody,
-            IsBodyHtml = false
-        };
-        mail.BodyEncoding = Encoding.UTF8;
-        mail.SubjectEncoding = Encoding.UTF8;
-        mail.HeadersEncoding = Encoding.UTF8;
-        mail.To.Add(toAddress);
+            try
+            {
+                var mail = new MailMessage
+                {
+                    From = new MailAddress(gw.FromAddress),
+                    Subject = "",
+                    Body = smsBody,
+                    IsBodyHtml = false
+                };
+                mail.BodyEncoding = Encoding.UTF8;
+                mail.SubjectEncoding = Encoding.UTF8;
+                mail.HeadersEncoding = Encoding.UTF8;
+                mail.To.Add(toAddress);
 
-        Console.WriteLine($"[sms] Email gateway target: {MaskEmailAddress(toAddress)} (carrier={user.Carrier ?? "auto"}, chars={smsBody.Length})");
-        await Task.Run(() => client.Send(mail), ct);
+                Console.WriteLine($"[sms] Email gateway target: {MaskEmailAddress(toAddress)} (carrier={user.Carrier ?? "auto"}, chars={smsBody.Length})");
+                await Task.Run(() => client.Send(mail), ct);
+                sent++;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                Console.Error.WriteLine($"[sms] Gateway send failed for {MaskEmailAddress(toAddress)}: {ex.Message}");
+            }
+        }
+
+        if (sent == 0)
+            throw new InvalidOperationException($"SMS gateway send failed for all targets. Last error: {lastError?.Message}");
     }
 
     public async Task SendEmailReportAsync(UserConfig user, string subject, string plainText, string html, CancellationToken ct = default)
@@ -180,6 +197,9 @@ public sealed class EmailGatewaySmsSender : ISmsSender
     }
 
     public static string ResolveGatewayAddress(UserConfig user, EmailGatewayConfig gw)
+        => ResolveGatewayAddresses(user, gw).First();
+
+    public static List<string> ResolveGatewayAddresses(UserConfig user, EmailGatewayConfig gw)
     {
         var digits = NormalizeDigits(user.Phone);
         if (string.IsNullOrEmpty(digits))
@@ -187,26 +207,28 @@ public sealed class EmailGatewaySmsSender : ISmsSender
 
         // Explicit mapping wins
         if (gw.Gateways.TryGetValue(digits, out var mapped) && !string.IsNullOrWhiteSpace(mapped))
-            return mapped;
+            return new List<string> { mapped };
         var digits10 = digits.Length == 11 && digits.StartsWith("1") ? digits[1..] : digits;
         if (gw.Gateways.TryGetValue(digits10, out mapped) && !string.IsNullOrWhiteSpace(mapped))
-            return mapped;
+            return new List<string> { mapped };
 
         // Fall back to carrier
         var carrier = (user.Carrier ?? "").Trim().ToLowerInvariant();
-        var domain = carrier switch
+        var domains = carrier switch
         {
-            "tmobile" or "t-mobile" or "tmobile-mms" or "tmms" => "tmomail.net",
-            "att" or "at&t" or "att-mms" => "mms.att.net",
-            "att-sms" => "txt.att.net",
-            "verizon" or "vz" or "verizon-mms" => "vzwpix.com",
-            "verizon-sms" or "vtext" => "vtext.com",
-            "googlefi" or "google-fi" or "fi" => "msg.fi.google.com",
-            "" => null,
-            _ => null
+            "tmobile" or "t-mobile" => new[] { "tmomail.net", "tmms.net" }, // try both; T-Mobile gateway delivery can be inconsistent
+            "tmobile-mms" or "tmms" => new[] { "tmms.net" },
+            "tmobile-sms" => new[] { "tmomail.net" },
+            "att" or "at&t" or "att-mms" => new[] { "mms.att.net", "txt.att.net" },
+            "att-sms" => new[] { "txt.att.net" },
+            "verizon" or "vz" or "verizon-mms" => new[] { "vzwpix.com", "vtext.com" },
+            "verizon-sms" or "vtext" => new[] { "vtext.com" },
+            "googlefi" or "google-fi" or "fi" => new[] { "msg.fi.google.com" },
+            "" => Array.Empty<string>(),
+            _ => Array.Empty<string>()
         };
 
-        if (domain == null)
+        if (domains.Length == 0)
         {
             throw new InvalidOperationException(
                 $"No email gateway mapping found for {user.Phone} and no supported carrier set. " +
@@ -215,7 +237,7 @@ public sealed class EmailGatewaySmsSender : ISmsSender
 
         // Use 10-digit for US gateways when possible
         var gatewayNumber = digits10.Length == 10 ? digits10 : digits;
-        return $"{gatewayNumber}@{domain}";
+        return domains.Select(d => $"{gatewayNumber}@{d}").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     private static string NormalizeDigits(string phone)
