@@ -112,13 +112,13 @@ public sealed class EmailGatewaySmsSender : ISmsSender
             client.Credentials = new NetworkCredential(gw.Username, gw.Password ?? "");
         }
 
-        // Carrier email-to-SMS gateways are often unreliable for long/Unicode-heavy content.
-        // Send a compact ASCII-ish version to improve deliverability.
+        // Carrier gateways can mangle/truncate long Unicode messages.
+        // Send a short, plain ASCII summary for the text and rely on email/web for full details.
         var smsBody = BuildSmsFriendlyBody(message);
         var mail = new MailMessage
         {
             From = new MailAddress(gw.FromAddress),
-            Subject = "",
+            Subject = "TeamTicker",
             Body = smsBody,
             IsBodyHtml = false
         };

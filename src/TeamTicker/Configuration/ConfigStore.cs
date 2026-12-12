@@ -109,6 +109,11 @@ public static class ConfigStore
             u.Teams ??= new List<TeamConfig>();
             foreach (var t in u.Teams)
             {
+                t.League = (t.League ?? "").Trim().ToLowerInvariant();
+                t.TeamId = NormalizeTeamId(t.TeamId);
+                t.Sport = (t.Sport ?? "").Trim().ToLowerInvariant();
+                t.DisplayName = string.IsNullOrWhiteSpace(t.DisplayName) ? null : t.DisplayName.Trim();
+
                 if (string.IsNullOrWhiteSpace(t.League))
                     throw new InvalidOperationException($"User '{u.Name}' has a team with missing league.");
                 if (string.IsNullOrWhiteSpace(t.TeamId))
@@ -141,5 +146,14 @@ public static class ConfigStore
             "googlefi" or "fi" => "googlefi",
             _ => carrier.Trim().ToLowerInvariant()
         };
+    }
+
+    public static string NormalizeTeamId(string? teamId)
+    {
+        var id = (teamId ?? "").Trim();
+        // Some UI/config values may accidentally be saved as "nba/5" etc.
+        if (id.Contains('/'))
+            id = id.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? id;
+        return id;
     }
 }
