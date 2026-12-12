@@ -28,7 +28,7 @@ Built for your Cleveland teams out of the box: **Cavaliers, Guardians, Browns**.
 
 ## Requirements
 
-- .NET 8 SDK/runtime (you already have it)
+- .NET 10 SDK (to build/run from source) or .NET 10 runtime
 - Linux (works anywhere .NET runs)
 - Internet access to reach ESPN
 
