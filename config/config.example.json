@@ -6,7 +6,7 @@
     "provider": "console",
     "twilioAccountSid": "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "twilioAuthToken": "your_auth_token",
-    "twilioFromNumber": "\u002B15551234567",
+    "twilioFromNumber": "+15551234567",
     "emailGateway": {
       "smtpHost": "smtp.gmail.com",
       "smtpPort": 587,
@@ -15,34 +15,21 @@
       "password": "app-password-here",
       "fromAddress": "you@gmail.com",
       "gateways": {
-        "12165551234": "12165551234@vtext.com"
+        "12165551234": "12165551234@vzwpix.com"
       }
     }
   },
   "users": [
     {
       "name": "Me",
-      "phone": "\u002B12165551234",
+      "phone": "+12165551234",
+      "carrier": "verizon",
+      "email": "you@example.com",
       "enabled": true,
       "teams": [
-        {
-          "sport": "basketball",
-          "league": "nba",
-          "teamId": "5",
-          "displayName": "Cleveland Cavaliers"
-        },
-        {
-          "sport": "baseball",
-          "league": "mlb",
-          "teamId": "5",
-          "displayName": "Cleveland Guardians"
-        },
-        {
-          "sport": "football",
-          "league": "nfl",
-          "teamId": "5",
-          "displayName": "Cleveland Browns"
-        }
+        { "sport": "basketball", "league": "nba", "teamId": "5", "displayName": "Cleveland Cavaliers" },
+        { "sport": "baseball",   "league": "mlb", "teamId": "5", "displayName": "Cleveland Guardians" },
+        { "sport": "football",   "league": "nfl", "teamId": "5", "displayName": "Cleveland Browns" }
       ]
     }
   ]

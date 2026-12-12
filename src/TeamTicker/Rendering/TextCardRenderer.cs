@@ -11,22 +11,72 @@ public sealed class TextCardRenderer
 {
     public string Render(string userName, List<TeamReport> reports, DateTimeOffset now)
     {
+        return Render(userName, reports, now, compact: false);
+    }
+
+    public string Render(string userName, List<TeamReport> reports, DateTimeOffset now, bool compact)
+    {
         var sb = new StringBuilder();
         var date = now.ToLocalTime().ToString("ddd MMM d, yyyy");
-        sb.AppendLine("┏━━━━━━━━━━━━━━━━━━━━━━━━━━┓");
-        sb.AppendLine("┃  🏆 TEAM TICKER REPORT  ┃");
-        sb.AppendLine("┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛");
-        sb.AppendLine($"Hey {userName}! {date}");
-        sb.AppendLine();
-
-        foreach (var r in reports)
+        if (compact)
         {
-            RenderTeam(sb, r, now);
+            sb.AppendLine("TEAM TICKER REPORT");
+            sb.AppendLine($"Hey {userName}! {date}");
+            sb.AppendLine();
+        }
+        else
+        {
+            sb.AppendLine("┏━━━━━━━━━━━━━━━━━━━━━━━━━━┓");
+            sb.AppendLine("┃  🏆 TEAM TICKER REPORT  ┃");
+            sb.AppendLine("┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛");
+            sb.AppendLine($"Hey {userName}! {date}");
             sb.AppendLine();
         }
 
-        sb.AppendLine("Powered by TeamTicker • free & local");
+        foreach (var r in reports)
+        {
+            if (compact) RenderTeamCompact(sb, r, now);
+            else RenderTeam(sb, r, now);
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("Powered by TeamTicker");
         return sb.ToString().TrimEnd();
+    }
+
+    private static void RenderTeamCompact(StringBuilder sb, TeamReport r, DateTimeOffset now)
+    {
+        var sportIcon = r.League.ToLowerInvariant() switch
+        {
+            "nba" or "wnba" => "🏀",
+            "nfl" => "🏈",
+            "mlb" => "⚾",
+            "nhl" => "🏒",
+            _ => "🏟️"
+        };
+        sb.AppendLine($"{sportIcon} {r.TeamName.ToUpperInvariant()} ({r.Record})");
+        if (!string.IsNullOrWhiteSpace(r.StandingSummary)) sb.AppendLine($"Standings: {r.StandingSummary}");
+        if (r.LastGame != null)
+        {
+            var g = r.LastGame;
+            var localDate = g.Date.ToLocalTime();
+            var when = localDate.Date == now.ToLocalTime().Date.AddDays(-1) ? "Last night" : localDate.ToString("MMM d");
+            var wl = g.Won ? "W" : "L";
+            var vs = g.Home ? "vs" : "@";
+            sb.AppendLine($"{when}: {wl} {g.TeamScore}-{g.OpponentScore} {vs} {g.OpponentAbbrev}");
+        }
+        if (r.NextGame != null)
+        {
+            var ng = r.NextGame; var vs = ng.Home ? "vs" : "@";
+            sb.AppendLine($"Next: {ng.Date.ToLocalTime():MMM d h:mm tt} {vs} {ng.OpponentAbbrev}");
+        }
+        if (r.PlayoffSeed.HasValue) sb.AppendLine($"Seed: #{r.PlayoffSeed}");
+        if (r.MagicNumber != null)
+        {
+            var label = r.MagicNumber.Target == "elimination" ? "Elim#" : "Magic#";
+            sb.AppendLine($"{label}: {r.MagicNumber.Number} (vs {r.MagicNumber.TrailingTeam})");
+        }
+        if (!string.IsNullOrWhiteSpace(r.RootFor)) sb.AppendLine(r.RootFor);
     }
 
     private static void RenderTeam(StringBuilder sb, TeamReport r, DateTimeOffset now)

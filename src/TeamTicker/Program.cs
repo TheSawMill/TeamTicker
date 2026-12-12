@@ -110,6 +110,9 @@ internal static class Program
                 }
 
                 var message = renderer.Render(user.Name, activeReports, now);
+                var smsMessage = (config.Sms?.Provider ?? "").Equals("email-gateway", StringComparison.OrdinalIgnoreCase)
+                    ? renderer.Render(user.Name, activeReports, now, compact: true)
+                    : message;
                 Console.WriteLine();
                 Console.WriteLine("----- MESSAGE PREVIEW -----");
                 Console.WriteLine(message);
@@ -124,15 +127,17 @@ internal static class Program
                 await File.WriteAllTextAsync(htmlPath, html);
                 Console.WriteLine($"HTML report: {htmlPath}");
 
-                if (opts.DryRun || config.Sms.Provider.Equals("console", StringComparison.OrdinalIgnoreCase))
+                if (opts.DryRun || (config.Sms?.Provider ?? "").Equals("console", StringComparison.OrdinalIgnoreCase))
                 {
-                    Console.WriteLine($"[dry-run] Would send to {user.Name} ({MaskPhone(user.Phone)}) via {config.Sms.Provider}");
+                    Console.WriteLine($"[dry-run] Would send to {user.Name} ({MaskPhone(user.Phone)}) via {config.Sms?.Provider ?? "console"}");
+                    if (!string.IsNullOrWhiteSpace(user.Email))
+                        Console.WriteLine($"[dry-run] Would also email report to {user.Email}");
                 }
                 else
                 {
                     try
                     {
-                        await sms.SendAsync(user.Phone, message);
+                        await sms.SendReportAsync(config, user, smsMessage, html, CancellationToken.None);
                         Console.WriteLine($"Sent to {user.Name} ({MaskPhone(user.Phone)})");
                     }
                     catch (Exception ex)
@@ -168,6 +173,11 @@ internal static class Program
             return 0;
         }
 
+        if (opts.Command == "web" || opts.Command == "serve")
+        {
+            return await TeamTicker.Web.WebDashboard.RunAsync(args, configPath);
+        }
+
         // Default: run once (respect game window unless --force)
         await RunOnceAsync(forceSend: opts.Force);
         return 0;
@@ -185,12 +195,14 @@ Commands:
   run-once             Build and send (or print) reports once (default)
   send                 Same as run-once
   daemon               Run forever and check daily at the configured time
+  web                  Start local web dashboard (LAN)
 
 Options:
   --config <path>      Path to config.json (default: ./config/config.json)
   --dry-run            Don't send SMS, just print the report
   --once               Run once and exit (same as run-once)
   --force              Send even if no team is in the game-day window
+  --port <number>      Web UI port (default: 8787)
   --help, -h           Show this help
 
 Behavior:
@@ -203,6 +215,7 @@ Examples:
   dotnet run -- --config config/config.json --dry-run --force
   dotnet run -- --config config/config.json run-once
   dotnet run -- --config config/config.json daemon
+  dotnet run -- --config config/config.json web --port 8787
 
 Environment overrides (optional):
   TEAMTICKER_TWILIO_SID        Twilio Account SID
@@ -266,6 +279,8 @@ internal sealed class Args
                 case "run-once":
                 case "send":
                 case "daemon":
+                case "web":
+                case "serve":
                     a.Command = arg;
                     if (arg == "run-once") a.Once = true;
                     if (arg == "send") a.SendNow = true;

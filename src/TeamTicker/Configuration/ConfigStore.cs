@@ -52,13 +52,12 @@ public static class ConfigStore
                     FromAddress = "you@gmail.com",
                     Gateways = new Dictionary<string, string>
                     {
-                        // Map the recipient's phone number (digits only) to their carrier SMS/MMS gateway.
-                        // Common gateways:
-                        //   Verizon:  <number>@vtext.com
-                        //   AT&T:     <number>@txt.att.net
+                        // Optional explicit map. If omitted, TeamTicker uses user.carrier.
+                        //   Verizon:  <number>@vzwpix.com (MMS) or @vtext.com (SMS)
+                        //   AT&T:     <number>@mms.att.net (MMS) or @txt.att.net (SMS)
                         //   T-Mobile: <number>@tmomail.net
                         //   Google Fi:<number>@msg.fi.google.com
-                        ["12165551234"] = "12165551234@vtext.com"
+                        ["12165551234"] = "12165551234@vzwpix.com"
                     }
                 }
             },
@@ -68,6 +67,8 @@ public static class ConfigStore
                 {
                     Name = "Me",
                     Phone = "+12165551234",
+                    Carrier = "verizon", // tmobile | att | verizon
+                    Email = "you@example.com",
                     Enabled = true,
                     Teams = new List<TeamConfig>
                     {
@@ -95,6 +96,7 @@ public static class ConfigStore
         if (config.Users == null) config.Users = new List<UserConfig>();
         foreach (var u in config.Users)
         {
+            u.Carrier = NormalizeCarrier(u.Carrier);
             u.Teams ??= new List<TeamConfig>();
             foreach (var t in u.Teams)
             {
@@ -116,5 +118,19 @@ public static class ConfigStore
                 }
             }
         }
+    }
+
+    public static string? NormalizeCarrier(string? carrier)
+    {
+        if (string.IsNullOrWhiteSpace(carrier)) return null;
+        var c = carrier.Trim().ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("&", "");
+        return c switch
+        {
+            "tmobile" => "tmobile",
+            "att" => "att",
+            "verizon" or "vz" or "vzw" => "verizon",
+            "googlefi" or "fi" => "googlefi",
+            _ => carrier.Trim().ToLowerInvariant()
+        };
     }
 }

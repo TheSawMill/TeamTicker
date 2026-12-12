@@ -44,10 +44,13 @@ dotnet run --project src/TeamTicker/TeamTicker.csproj -- init
 $EDITOR config/config.json
 
 # 3) Run a dry-run (prints the report, does NOT send SMS)
-dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json --dry-run
+dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json --dry-run --force
 
 # 4) Run for real (sends via the configured provider)
-dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json run-once
+dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json run-once --force
+
+# 5) Start the local web dashboard (LAN)
+dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json web --port 8787
 ```
 
 ## Configuration
@@ -112,15 +115,17 @@ Supported leagues (ESPN): `nba`, `wnba`, `nfl`, `mlb`, `nhl` (sport is inferred 
 Prints the message to the terminal and writes an HTML report to `./reports/`. No SMS is sent.
 
 #### 2) `email-gateway` (free-ish, uses your SMTP)
-Sends the report as an email to your carrier's SMS/MMS gateway. You must map each phone number to its gateway address:
+Sends the report via SMTP to a carrier SMS/MMS gateway. You can either:
+- set `carrier` on each user (`tmobile`, `att`, `verizon`), or
+- add an explicit per-number mapping in `sms.emailGateway.gateways`.
 
 Common gateways (US):
-- Verizon: `number@vtext.com` (SMS) / `number@vzwpix.com` (MMS)
-- AT&T: `number@txt.att.net`
-- T-Mobile: `number@tmomail.net`
+- Verizon: `number@vzwpix.com` (MMS, recommended) / `number@vtext.com` (SMS)
+- AT&T: `number@mms.att.net` (MMS) / `number@txt.att.net` (SMS)
+- T-Mobile: `number@tmomail.net` (SMS/MMS gateway)
 - Google Fi: `number@msg.fi.google.com`
 
-Gmail works with an **App Password** (recommended). This option is convenient but carriers can sometimes throttle/filter gateway messages.
+Gmail works with an **App Password** (recommended). This option is convenient but carrier gateways can be unreliable for long/formatted messages. TeamTicker now sends a compact SMS text for better delivery and can also email the full HTML report when `user.email` is set.
 
 #### 3) `twilio` (reliable, paid)
 Set `provider` to `twilio` and fill in the Twilio credentials (or use env vars):
@@ -134,11 +139,20 @@ export TEAMTICKER_TWILIO_FROM=+15551234567
 ## Running daily
 
 ### Option A: built-in daemon
-Runs forever and sends once per day at the configured time:
+Runs forever and checks once per day at the configured time (it will only send on game days and skip offseason teams):
 
 ```bash
 dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json daemon
 ```
+
+### Option B: local web dashboard (LAN)
+Start a small local web page to preview/send reports from your network:
+
+```bash
+dotnet run --project src/TeamTicker/TeamTicker.csproj -- --config config/config.json web --port 8787
+```
+
+Then open `http://<your-server-lan-ip>:8787/`.
 
 ### Option B: systemd timer (recommended on a server)
 Use `run-once` from a systemd timer/cron so it only runs when needed.

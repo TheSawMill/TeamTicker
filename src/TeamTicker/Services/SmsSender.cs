@@ -1,14 +1,13 @@
 using System.Net;
 using System.Net.Mail;
 using System.Text;
-using System.Text.Json;
 using TeamTicker.Models;
 
 namespace TeamTicker.Services;
 
 public interface ISmsSender
 {
-    Task SendAsync(string toPhone, string message, CancellationToken ct = default);
+    Task SendAsync(UserConfig user, string message, CancellationToken ct = default);
 }
 
 public static class SmsSenderFactory
@@ -28,9 +27,9 @@ public static class SmsSenderFactory
 
 public sealed class ConsoleSmsSender : ISmsSender
 {
-    public Task SendAsync(string toPhone, string message, CancellationToken ct = default)
+    public Task SendAsync(UserConfig user, string message, CancellationToken ct = default)
     {
-        Console.WriteLine($"[console-sms] To: {toPhone}");
+        Console.WriteLine($"[console-sms] To: {user.Name} <{user.Phone}> carrier={user.Carrier ?? "(none)"}");
         Console.WriteLine("[console-sms] Message follows (not actually sent):");
         Console.WriteLine(message);
         return Task.CompletedTask;
@@ -51,8 +50,9 @@ public sealed class TwilioSmsSender : ISmsSender
         _config = config;
     }
 
-    public async Task SendAsync(string toPhone, string message, CancellationToken ct = default)
+    public async Task SendAsync(UserConfig user, string message, CancellationToken ct = default)
     {
+        var toPhone = user.Phone;
         var sid = _config.TwilioAccountSid ?? throw new InvalidOperationException("TwilioAccountSid is not configured.");
         var token = _config.TwilioAuthToken ?? throw new InvalidOperationException("TwilioAuthToken is not configured.");
         var from = _config.TwilioFromNumber ?? throw new InvalidOperationException("TwilioFromNumber is not configured.");
@@ -83,8 +83,7 @@ public sealed class TwilioSmsSender : ISmsSender
 
 /// <summary>
 /// Sends SMS via carrier email-to-SMS gateways using SMTP.
-/// This can be "free" if you already have an SMTP account (e.g. Gmail with an app password).
-/// Note: carriers/gateways can be unreliable and sometimes filter messages.
+/// Also can send a full HTML email report when the user has an Email address.
 /// </summary>
 public sealed class EmailGatewaySmsSender : ISmsSender
 {
@@ -95,23 +94,13 @@ public sealed class EmailGatewaySmsSender : ISmsSender
         _config = config;
     }
 
-    public async Task SendAsync(string toPhone, string message, CancellationToken ct = default)
+    public async Task SendAsync(UserConfig user, string message, CancellationToken ct = default)
     {
         var gw = _config.EmailGateway ?? throw new InvalidOperationException("EmailGateway config is missing.");
         if (string.IsNullOrWhiteSpace(gw.SmtpHost)) throw new InvalidOperationException("EmailGateway.SmtpHost is not configured.");
         if (string.IsNullOrWhiteSpace(gw.FromAddress)) throw new InvalidOperationException("EmailGateway.FromAddress is not configured.");
 
-        var digits = new string(toPhone.Where(char.IsDigit).ToArray());
-        // normalize US 11-digit
-        if (digits.Length == 11 && digits.StartsWith("1")) { /* ok */ }
-        else if (digits.Length == 10) { digits = "1" + digits; }
-
-        if (!gw.Gateways.TryGetValue(digits, out var toAddress) &&
-            !gw.Gateways.TryGetValue(digits.TrimStart('1'), out toAddress))
-        {
-            throw new InvalidOperationException(
-                $"No email gateway mapping found for {toPhone}. Add an entry to sms.emailGateway.gateways, e.g. \"{digits}\": \"{digits}@vtext.com\".");
-        }
+        var toAddress = ResolveGatewayAddress(user, gw);
 
         using var client = new SmtpClient(gw.SmtpHost, gw.SmtpPort)
         {
@@ -123,17 +112,169 @@ public sealed class EmailGatewaySmsSender : ISmsSender
             client.Credentials = new NetworkCredential(gw.Username, gw.Password ?? "");
         }
 
-        // SMS gateways often prefer plain text and short subjects
+        // Carrier email-to-SMS gateways are often unreliable for long/Unicode-heavy content.
+        // Send a compact ASCII-ish version to improve deliverability.
+        var smsBody = BuildSmsFriendlyBody(message);
+        var mail = new MailMessage
+        {
+            From = new MailAddress(gw.FromAddress),
+            Subject = "",
+            Body = smsBody,
+            IsBodyHtml = false
+        };
+        mail.BodyEncoding = Encoding.UTF8;
+        mail.SubjectEncoding = Encoding.UTF8;
+        mail.HeadersEncoding = Encoding.UTF8;
+        mail.To.Add(toAddress);
+
+        await Task.Run(() => client.Send(mail), ct);
+    }
+
+    public async Task SendEmailReportAsync(UserConfig user, string subject, string plainText, string html, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(user.Email)) return;
+        var gw = _config.EmailGateway ?? throw new InvalidOperationException("EmailGateway config is missing.");
+        if (string.IsNullOrWhiteSpace(gw.SmtpHost)) throw new InvalidOperationException("EmailGateway.SmtpHost is not configured.");
+        if (string.IsNullOrWhiteSpace(gw.FromAddress)) throw new InvalidOperationException("EmailGateway.FromAddress is not configured.");
+
+        using var client = new SmtpClient(gw.SmtpHost, gw.SmtpPort)
+        {
+            EnableSsl = gw.UseSsl,
+            DeliveryMethod = SmtpDeliveryMethod.Network
+        };
+        if (!string.IsNullOrEmpty(gw.Username))
+        {
+            client.Credentials = new NetworkCredential(gw.Username, gw.Password ?? "");
+        }
+
         var mail = new MailMessage
         {
             From = new MailAddress(gw.FromAddress, "TeamTicker"),
-            Subject = "TeamTicker",
-            Body = message,
+            Subject = subject,
+            Body = plainText,
             IsBodyHtml = false
         };
-        mail.To.Add(toAddress);
+        mail.To.Add(user.Email);
 
-        // SmtpClient doesn't support CancellationToken; run on threadpool
+        // Add HTML alternate view
+        var htmlView = AlternateView.CreateAlternateViewFromString(html, Encoding.UTF8, "text/html");
+        mail.AlternateViews.Add(htmlView);
+
         await Task.Run(() => client.Send(mail), ct);
+    }
+
+    public static string ResolveGatewayAddress(UserConfig user, EmailGatewayConfig gw)
+    {
+        var digits = NormalizeDigits(user.Phone);
+        if (string.IsNullOrEmpty(digits))
+            throw new InvalidOperationException($"User '{user.Name}' has no valid phone number.");
+
+        // Explicit mapping wins
+        if (gw.Gateways.TryGetValue(digits, out var mapped) && !string.IsNullOrWhiteSpace(mapped))
+            return mapped;
+        var digits10 = digits.Length == 11 && digits.StartsWith("1") ? digits[1..] : digits;
+        if (gw.Gateways.TryGetValue(digits10, out mapped) && !string.IsNullOrWhiteSpace(mapped))
+            return mapped;
+
+        // Fall back to carrier
+        var carrier = (user.Carrier ?? "").Trim().ToLowerInvariant();
+        var domain = carrier switch
+        {
+            "tmobile" or "t-mobile" or "tmobile-mms" or "tmms" => "tmomail.net",
+            "att" or "at&t" or "att-mms" => "mms.att.net",
+            "att-sms" => "txt.att.net",
+            "verizon" or "vz" or "verizon-mms" => "vzwpix.com",
+            "verizon-sms" or "vtext" => "vtext.com",
+            "googlefi" or "google-fi" or "fi" => "msg.fi.google.com",
+            "" => null,
+            _ => null
+        };
+
+        if (domain == null)
+        {
+            throw new InvalidOperationException(
+                $"No email gateway mapping found for {user.Phone} and no supported carrier set. " +
+                "Set user.carrier to tmobile/att/verizon or add sms.emailGateway.gateways mapping.");
+        }
+
+        // Use 10-digit for US gateways when possible
+        var gatewayNumber = digits10.Length == 10 ? digits10 : digits;
+        return $"{gatewayNumber}@{domain}";
+    }
+
+    private static string NormalizeDigits(string phone)
+    {
+        var digits = new string((phone ?? "").Where(char.IsDigit).ToArray());
+        if (digits.Length == 10) digits = "1" + digits;
+        return digits;
+    }
+
+    private static string BuildSmsFriendlyBody(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return "TeamTicker: no report content.";
+
+        var sb = new StringBuilder(message.Length);
+        foreach (var ch in message.Replace("\r\n", "\n").Replace('\r', '\n'))
+        {
+            if (ch == '\n') { sb.Append('\n'); continue; }
+            // Keep basic ASCII printable chars; drop box-drawing/emoji that often break gateway SMS.
+            if (ch >= 32 && ch <= 126) sb.Append(ch);
+            else if (ch == '\t') sb.Append(' ');
+            // common replacements
+            else if (ch == '•' || ch == '·') sb.Append('-');
+            else if (ch == '—' || ch == '–') sb.Append('-');
+            // skip other unicode
+        }
+
+        var cleaned = sb.ToString();
+        // collapse excessive blank lines / spaces
+        while (cleaned.Contains("\n\n\n")) cleaned = cleaned.Replace("\n\n\n", "\n\n");
+        var lines = cleaned.Split('\n').Select(l => l.TrimEnd()).ToList();
+
+        // Keep it short for gateway reliability (many carriers truncate aggressively)
+        const int maxLines = 40;
+        const int maxChars = 900;
+        var result = new StringBuilder();
+        int lineCount = 0;
+        foreach (var line in lines)
+        {
+            if (lineCount >= maxLines) break;
+            if (result.Length + line.Length + 1 > maxChars) break;
+            if (result.Length > 0) result.Append('\n');
+            result.Append(line);
+            lineCount++;
+        }
+
+        var finalText = result.ToString().Trim();
+        if (finalText.Length < cleaned.Trim().Length)
+            finalText += "\n\n(Full report sent to email/web.)";
+        return string.IsNullOrWhiteSpace(finalText) ? "TeamTicker report ready. Open web/email for full details." : finalText;
+    }
+}
+
+public static class SmsSenderExtensions
+{
+    public static async Task SendReportAsync(this ISmsSender sender, AppConfig config, UserConfig user, string message, string htmlReport, CancellationToken ct = default)
+    {
+        var smsMessage = message;
+        // For carrier gateways, send a compact version for better deliverability.
+        if (sender is EmailGatewaySmsSender)
+        {
+            // message may already be long/pretty; compact it by stripping non-ascii-ish formatting via renderer if possible is not here.
+            // The gateway sender also sanitizes, but we keep this as the source of truth.
+            smsMessage = message;
+        }
+
+        await sender.SendAsync(user, smsMessage, ct);
+
+        // If email gateway is configured and user has an email, also send the full HTML report via email.
+        if (!string.IsNullOrWhiteSpace(user.Email)
+            && sender is EmailGatewaySmsSender emailSender)
+        {
+            var subject = $"TeamTicker Report - {DateTime.Now:MMM d}";
+            var plain = "Your TeamTicker report is below.\n\n" + message;
+            await emailSender.SendEmailReportAsync(user, subject, plain, htmlReport, ct);
+            Console.WriteLine($"  Also emailed report to {user.Email}");
+        }
     }
 }
